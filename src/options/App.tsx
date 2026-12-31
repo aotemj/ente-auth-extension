@@ -690,13 +690,13 @@ export const App: React.FC = () => {
                         <div className="setting-info">
                             <label>Accounts URL</label>
                             <p>
-                                URL of the Ente Accounts web app. Required for passkeys on self-hosted instances.
+                                URL of the Ente Accounts web app. Leave empty to use the one your server provides.
                             </p>
                         </div>
                         <input
                             type="url"
                             className="text-input"
-                            placeholder="https://accounts.ente.io"
+                            placeholder="https://accounts.ente.com"
                             value={settings.accountsUrl || ""}
                             onChange={(e) => {
                                 const newUrl = e.target.value;

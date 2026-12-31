@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.6
+
+### Bug Fixes
+- **Fixed passkey login opening the wrong domain** — Ente moved its accounts app from accounts.ente.io to accounts.ente.com, but the extension always opened the old one, where newer passkeys can't be used. It now opens the URL the server returns for your account
+
 ## v0.5.5
 
 ### Bug Fixes

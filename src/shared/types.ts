@@ -80,7 +80,7 @@ export interface ExtensionSettings {
     lockOnBrowserClose: boolean;
     /** Custom server URL for self-hosted instances. Empty string means use Ente Cloud. */
     serverUrl: string;
-    /** Custom accounts URL for passkey verification on self-hosted instances. Empty string means use accounts.ente.io. */
+    /** Custom accounts URL for passkey verification on self-hosted instances. Empty string means use the URL given by the server. */
     accountsUrl: string;
     /** Sort order for codes list. Default: "issuer" */
     sortOrder: "issuer" | "account" | "recent" | "mostUsed";
@@ -282,6 +282,8 @@ export interface SRPVerificationResponse {
     srpM2: string;
     twoFactorSessionID?: string;
     passkeySessionID?: string;
+    /** Accounts app holding this user's passkeys. Passkeys only work on the domain they were created on. */
+    accountsUrl?: string;
     twoFactorSessionIDV2?: string;
 }
 
@@ -295,6 +297,8 @@ export interface EmailVerificationResponse {
     token?: string;
     twoFactorSessionID?: string;
     passkeySessionID?: string;
+    /** Accounts app holding this user's passkeys. Passkeys only work on the domain they were created on. */
+    accountsUrl?: string;
     twoFactorSessionIDV2?: string;
 }
 

@@ -56,6 +56,8 @@ export const App: React.FC = () => {
     const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // Ref to avoid stale closure in polling callback
     const stashedMasterKeyRef = useRef<string | null>(null);
+    // Accounts URL the server returned for this login
+    const serverAccountsUrlRef = useRef("");
     // Reference to the accounts tab opened for passkey verification
     const passkeyTabRef = useRef<Window | null>(null);
     // Guard against multiple in-flight poll responses completing login twice
@@ -107,7 +109,9 @@ export const App: React.FC = () => {
         if (accountsUrl.trim()) {
             return accountsUrl.trim().replace(/\/+$/, "");
         }
-        return "https://accounts.ente.io";
+        // Passkeys are bound to the domain they were created on, and the server
+        // knows which one this user needs (accounts.ente.io or accounts.ente.com).
+        return serverAccountsUrlRef.current.replace(/\/+$/, "") || "https://accounts.ente.com";
     };
 
     /**
@@ -227,7 +231,7 @@ export const App: React.FC = () => {
         passkeyCompleteRef.current = false;
 
         // Open the accounts verification page in a new tab.
-        // The redirect param is required by accounts.ente.io's whitelist check.
+        // The redirect param is required by the accounts app's whitelist check.
         // We can't redirect back to chrome-extension:// (not whitelisted), so we
         // redirect to the accounts URL itself. The tab gets auto-closed by
         // polling before the redirect is visible to the user.
@@ -392,6 +396,7 @@ export const App: React.FC = () => {
             // Perform SRP verification
             const srpResponse = await verifySRP(apiUrl, srpAttributes, kek);
 
+            serverAccountsUrlRef.current = srpResponse.accountsUrl ?? "";
             const hasPasskey = !!srpResponse.passkeySessionID;
             const hasTOTP = !!(srpResponse.twoFactorSessionID || srpResponse.twoFactorSessionIDV2);
             const effectiveTwoFactorSessionID =
@@ -469,6 +474,7 @@ export const App: React.FC = () => {
             const apiUrl = getApiUrl();
             const response = await verifyEmail(apiUrl, email.trim(), ottCode.trim());
 
+            serverAccountsUrlRef.current = response.accountsUrl ?? "";
             const hasPasskey = !!response.passkeySessionID;
             const hasTOTP = !!(response.twoFactorSessionID || response.twoFactorSessionIDV2);
             const effectiveTwoFactorSessionID =

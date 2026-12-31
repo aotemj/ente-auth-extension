@@ -1,6 +1,6 @@
 {
     "name": "authvault",
-    "version": "0.5.5",
+    "version": "0.5.6",
     "private": true,
     "description": "AuthVault - Secure 2FA autofill powered by your Ente Auth vault",
     "scripts": {
