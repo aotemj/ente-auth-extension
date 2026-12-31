@@ -5,7 +5,7 @@
  */
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { generateOTPs, getProgress } from "@shared/otp";
+import { generateOTPs, getRemainingSeconds, getProgress } from "@shared/otp";
 import { prettyFormatCode } from "@shared/code";
 import { getResolvedTheme } from "@shared/useTheme";
 import { browser, sendMessage } from "@shared/browser";
@@ -837,7 +837,8 @@ const AuthPromptDropdown: React.FC<AuthPromptDropdownProps> = ({
 interface AutofillIconProps {
     matches: DomainMatch[];
     timeOffset: number;
-    onFill: (code: string, isManual?: boolean) => void;
+    onFill: (code: string) => void;
+    onAutoFill: (getOtp: () => string) => Promise<boolean>;
     inputElement: HTMLInputElement;
     autoFillSingleMatch: boolean;
     domain: string;
@@ -848,6 +849,7 @@ const AutofillIcon: React.FC<AutofillIconProps> = ({
     matches,
     timeOffset,
     onFill,
+    onAutoFill,
     inputElement,
     autoFillSingleMatch,
     domain,
@@ -872,15 +874,20 @@ const AutofillIcon: React.FC<AutofillIconProps> = ({
 
     // Auto-fill if single match and setting enabled
     useEffect(() => {
-        if (isAuthenticated && autoFillSingleMatch && matches.length === 1) {
-            const { code } = matches[0]!;
-            const [otp] = generateOTPs(code, timeOffset);
-            // Small delay to let the UI render
-            setTimeout(() => {
-                onFill(otp);
-            }, 100);
-        }
-    }, [matches, timeOffset, onFill, autoFillSingleMatch, isAuthenticated]);
+        if (!isAuthenticated || !autoFillSingleMatch || matches.length !== 1) return;
+
+        const { code } = matches[0]!;
+        // Small delay to let the UI render. If the code is about to expire, wait
+        // for the next one so it isn't rejected on arrival.
+        const remaining = code.type === "hotp" ? Infinity : getRemainingSeconds(code, timeOffset);
+        const delay = remaining <= 2 ? remaining * 1000 + 100 : 100;
+        const timer = setTimeout(async () => {
+            const allowed = await onAutoFill(() => generateOTPs(code, timeOffset)[0]);
+            // Blocked by the cooldown: let the user decide whether to try again.
+            if (!allowed) setIsOpen(true);
+        }, delay);
+        return () => clearTimeout(timer);
+    }, [matches, timeOffset, onAutoFill, autoFillSingleMatch, isAuthenticated]);
 
     const handleIconClick = (e: React.MouseEvent) => {
         e.preventDefault();
@@ -888,8 +895,8 @@ const AutofillIcon: React.FC<AutofillIconProps> = ({
         setIsOpen(!isOpen);
     };
 
-    const handleFill = (code: string, isManual?: boolean) => {
-        onFill(code, isManual);
+    const handleFill = (code: string) => {
+        onFill(code);
         setIsOpen(false);
     };
 
@@ -1017,7 +1024,8 @@ const positionIcon = (
 export const showPopup = (
     matches: DomainMatch[],
     timeOffset: number,
-    onFill: (code: string, isManual?: boolean) => void,
+    onFill: (code: string) => void,
+    onAutoFill: (getOtp: () => string) => Promise<boolean>,
     inputElement?: HTMLInputElement,
     autoFillSingleMatch = true,
     authState?: AuthState,
@@ -1051,6 +1059,7 @@ export const showPopup = (
             matches={matches}
             timeOffset={timeOffset}
             onFill={onFill}
+            onAutoFill={onAutoFill}
             inputElement={inputElement}
             autoFillSingleMatch={autoFillSingleMatch}
             domain={domain}

@@ -10,58 +10,6 @@ import type { MFAFieldDetection } from "@shared/types";
 const autoFilledElements = new WeakSet<HTMLInputElement>();
 
 /**
- * Maximum number of auto-submit attempts per page before stopping.
- * Prevents triggering rate limits on sites like GitHub when submission fails
- * and the page reloads repeatedly.
- */
-const MAX_AUTO_SUBMIT_ATTEMPTS = 2;
-
-/**
- * SessionStorage key for tracking auto-submit attempts on the current page.
- */
-const SUBMIT_ATTEMPTS_KEY = "authvault_submit_attempts";
-
-/**
- * Get the number of auto-submit attempts for the current page.
- */
-const getSubmitAttempts = (): number => {
-    try {
-        const data = sessionStorage.getItem(SUBMIT_ATTEMPTS_KEY);
-        if (!data) return 0;
-        const parsed = JSON.parse(data);
-        // Only count attempts for the same URL path
-        if (parsed.path === window.location.pathname) {
-            return parsed.count;
-        }
-        return 0;
-    } catch {
-        return 0;
-    }
-};
-
-/**
- * Increment the auto-submit attempt counter for the current page.
- */
-const incrementSubmitAttempts = (): void => {
-    try {
-        const current = getSubmitAttempts();
-        sessionStorage.setItem(SUBMIT_ATTEMPTS_KEY, JSON.stringify({
-            path: window.location.pathname,
-            count: current + 1,
-        }));
-    } catch {
-        // Ignore storage errors
-    }
-};
-
-/**
- * Check if auto-submit is allowed (under the max attempt limit).
- */
-const canAutoSubmit = (): boolean => {
-    return getSubmitAttempts() < MAX_AUTO_SUBMIT_ATTEMPTS;
-};
-
-/**
  * Check if an element has already been auto-filled.
  */
 export const hasBeenAutoFilled = (element: HTMLInputElement): boolean => {
@@ -76,39 +24,55 @@ export const markAutoFilled = (element: HTMLInputElement): void => {
 };
 
 /**
- * Fill an MFA code into the detected field(s) and optionally submit.
- * @param force - If true, bypass the auto-fill guard (used for user-initiated fills).
+ * Fill an MFA code into the detected field(s) and submit it once.
+ *
+ * Callers decide whether filling is allowed (see requestAutoFill in index.tsx).
+ * Filling alone can submit: many sites submit as soon as the last digit is set.
  */
-export const fillCode = (detection: MFAFieldDetection, code: string, autoSubmit = true, force = false): void => {
-    // Guard: don't auto-fill+submit if this element was already handled.
-    // This prevents repeated submissions when the popup component is recreated
-    // (e.g. on storage changes triggering refreshIcon). User-initiated fills
-    // (force=true) bypass this guard.
-    if (!force && autoFilledElements.has(detection.element)) {
-        return;
+export const fillCode = (detection: MFAFieldDetection, code: string): void => {
+    const { element } = detection;
+    const form = element.closest("form");
+
+    // Notice when the site submits by itself, so we don't send the code twice.
+    let siteSubmitted = false;
+    const onSubmit = (e: Event) => {
+        if (e.target === form) siteSubmitted = true;
+    };
+    const observer = new MutationObserver(() => {
+        // Enabled -> disabled after filling means a request is in flight.
+        const button = form && findFormSubmitButton(form);
+        if (button?.disabled && wasEnabled) siteSubmitted = true;
+        if (button && !button.disabled) wasEnabled = true;
+    });
+    const initialButton = form && findFormSubmitButton(form);
+    let wasEnabled = !!initialButton && !initialButton.disabled;
+
+    document.addEventListener("submit", onSubmit, true);
+    if (form) {
+        observer.observe(form, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
     }
-    autoFilledElements.add(detection.element);
 
     if (detection.type === "split" && detection.splitInputs) {
         fillSplitInputs(detection.splitInputs, code);
     } else {
-        fillSingleInput(detection.element, code);
+        fillSingleInput(element, code);
     }
 
-    // Auto-submit after a delay to let frameworks process the input events
-    // and enable submit buttons (some frameworks need time for validation).
-    // Respect the max attempt limit to avoid triggering rate limits.
-    if (autoSubmit) {
-        // User-initiated fills always submit; auto-fills check the limit.
-        if (force || canAutoSubmit()) {
-            incrementSubmitAttempts();
-            setTimeout(() => {
-                clickSubmitButton(detection.element);
-            }, 300);
-        } else {
-            console.log("[AuthVault] Auto-submit skipped: max attempts reached for this page");
+    const trySubmit = (isLastTry: boolean) => {
+        const button = form && findFormSubmitButton(form);
+        if (!siteSubmitted && element.isConnected && button?.disabled && !isLastTry) {
+            // Frameworks may need time to enable the button after input events.
+            setTimeout(() => trySubmit(true), 300);
+            return;
         }
-    }
+        document.removeEventListener("submit", onSubmit, true);
+        observer.disconnect();
+        if (siteSubmitted || !element.isConnected) return;
+        // Still disabled: the site doesn't want a submit, so don't force one.
+        if (button?.disabled) return;
+        clickSubmitButton(element);
+    };
+    setTimeout(() => trySubmit(false), 300);
 };
 
 /**
@@ -279,6 +243,13 @@ const isMFASubmitButton = (element: HTMLElement): boolean => {
 };
 
 /**
+ * Find the button that submits the given form, whether or not it is enabled.
+ */
+const findFormSubmitButton = (form: HTMLFormElement): HTMLButtonElement | HTMLInputElement | null =>
+    form.querySelector<HTMLButtonElement | HTMLInputElement>('button[type="submit"], input[type="submit"]') ??
+    form.querySelector<HTMLButtonElement>("button:not([type])");
+
+/**
  * Find and click the submit button associated with an MFA input.
  */
 const clickSubmitButton = (input: HTMLInputElement): void => {
@@ -312,26 +283,6 @@ const clickSubmitButton = (input: HTMLInputElement): void => {
                 button.click();
                 return;
             }
-        }
-
-        // If we're in a form but all buttons are disabled, wait and retry once
-        // (frameworks may need time to enable the button after input events).
-        const disabledSubmit = form.querySelector<HTMLButtonElement | HTMLInputElement>(
-            'button[type="submit"], input[type="submit"], button:not([type])'
-        );
-        if (disabledSubmit) {
-            console.log("[AuthVault] Submit button is disabled, waiting to retry...");
-            setTimeout(() => {
-                if (!disabledSubmit.disabled) {
-                    console.log("[AuthVault] Submit button enabled, clicking now");
-                    disabledSubmit.click();
-                } else {
-                    // Last resort: submit the form directly
-                    console.log("[Ente Auth] Submitting form directly (button still disabled)");
-                    submitForm(form);
-                }
-            }, 300);
-            return;
         }
 
         // No buttons at all in the form — submit it directly

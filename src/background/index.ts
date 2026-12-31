@@ -11,6 +11,7 @@ import type {
     ExtensionResponse,
 } from "@shared/types";
 import { getAuthState, login, lock, logout, unlock } from "./auth";
+import { claimAutoFill } from "./autofill-guard";
 import { settingsStorage, authStorage, customMappingsStorage, usageStatsStorage } from "./storage";
 import { getCodes, getTimeOffset, syncCodes, createCode, updateCode, deleteCode } from "./sync";
 import { scanQRFromPage } from "./qr-scanner";
@@ -189,6 +190,10 @@ const handleMessage = async (
             const matches = matchCodesToDomain(codes, message.domain, message.path);
             const timeOffset = await getTimeOffset();
             return { success: true, data: { matches, timeOffset, authState } };
+        }
+
+        case "CLAIM_AUTO_FILL": {
+            return { success: true, data: { allowed: await claimAutoFill(message.codeId) } };
         }
 
         case "SYNC_CODES": {

@@ -412,7 +412,7 @@ export const App: React.FC = () => {
                         <div className="setting-info">
                             <label>Auto-fill single match</label>
                             <p>
-                                Automatically fill and submit when only one code matches.
+                                Automatically fill and submit when only one code matches. Tried once, then not again for 10 minutes, so a rejected code can't lock your account.
                                 When off, the list opens automatically on MFA fields, including when no codes match (so you can search all codes).
                             </p>
                         </div>

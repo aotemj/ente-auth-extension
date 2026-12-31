@@ -5,12 +5,14 @@
 import type Browser from "webextension-polyfill";
 import { browser, sendMessage } from "@shared/browser";
 import type { AuthState, DomainMatch, ExtensionSettings, MFAFieldDetection } from "@shared/types";
-import { fillCode } from "./autofill";
+import { fillCode, hasBeenAutoFilled, markAutoFilled } from "./autofill";
 import { getBestMFAField } from "./detector";
 import { hidePopup, showPopup } from "./popup";
 import "./styles.css";
 
 let currentDetection: MFAFieldDetection | null = null;
+/** ID of the only code matching this page, i.e. the one auto-fill would use. */
+let singleMatchCodeId: string | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let hasShownPopup = false;
 let lastUrl = window.location.href;
@@ -69,6 +71,48 @@ async function sendMessageWithRetry<T>(
 }
 
 /**
+ * Ask the background whether this code may be auto-filled now. Also starts the
+ * cooldown, so a page that comes back after a rejected code is not filled again.
+ */
+const claimAutoFill = async (codeId: string): Promise<boolean> => {
+    try {
+        const response = await sendMessageWithRetry<{
+            success: boolean;
+            data?: { allowed: boolean };
+        }>({ type: "CLAIM_AUTO_FILL", codeId });
+        return response?.data?.allowed === true;
+    } catch {
+        // Fail closed: a missed auto-fill is cheaper than a locked account.
+        return false;
+    }
+};
+
+/**
+ * Fill without a user action. Returns false when blocked by the cooldown.
+ */
+const requestAutoFill = async (getOtp: () => string): Promise<boolean> => {
+    const detection = currentDetection;
+    const codeId = singleMatchCodeId;
+    if (!detection || !codeId || hasBeenAutoFilled(detection.element)) return true;
+
+    markAutoFilled(detection.element);
+    if (!(await claimAutoFill(codeId))) return false;
+    if (detection.element.isConnected) fillCode(detection, getOtp());
+    return true;
+};
+
+/**
+ * Fill because the user picked a code. Always allowed, but starts the cooldown
+ * so auto-fill doesn't follow up if the site rejects it.
+ */
+const fillManually = (otp: string): void => {
+    if (!currentDetection) return;
+    markAutoFilled(currentDetection.element);
+    if (singleMatchCodeId) void claimAutoFill(singleMatchCodeId);
+    fillCode(currentDetection, otp);
+};
+
+/**
  * Fetch current state from the background and (re)render the icon for the
  * existing currentDetection. Used both for the initial render and for refreshes
  * triggered by auth state changes.
@@ -101,6 +145,7 @@ const renderIconForCurrentDetection = async (): Promise<void> => {
         });
 
         const matches = response?.data?.matches || [];
+        singleMatchCodeId = matches.length === 1 ? matches[0]!.code.id : null;
         const timeOffset = response?.data?.timeOffset || 0;
         const authState = response?.data?.authState;
         const autoFillSingleMatch = settings?.autoFillSingleMatch ?? true;
@@ -114,13 +159,7 @@ const renderIconForCurrentDetection = async (): Promise<void> => {
             : currentDetection.element;
         const placement: "inside" | "outside" = isSplit ? "outside" : "inside";
 
-        showPopup(matches, timeOffset, (otp: string, isManual = false) => {
-            if (currentDetection) {
-                // isManual=true when user clicks from dropdown: always allow.
-                // isManual=false for auto-fill: guarded against repeated fills.
-                fillCode(currentDetection, otp, true, isManual);
-            }
-        }, anchorElement, autoFillSingleMatch, authState, placement);
+        showPopup(matches, timeOffset, fillManually, requestAutoFill, anchorElement, autoFillSingleMatch, authState, placement);
     } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         if (errorMessage.includes("Could not establish connection") ||
@@ -182,7 +221,7 @@ const handleMessage = (
 ): boolean => {
     const msg = message as { type?: string; code?: string };
     if (msg.type === "FILL_OTP" && msg.code && currentDetection) {
-        fillCode(currentDetection, msg.code, true, true);
+        fillManually(msg.code);
         sendResponse({ success: true });
     }
     return false;

@@ -136,6 +136,7 @@ export interface ParsedQRCode {
 export type ExtensionMessage =
     | { type: "GET_CODES"; forceSync?: boolean }
     | { type: "GET_CODES_FOR_DOMAIN"; domain: string; path?: string }
+    | { type: "CLAIM_AUTO_FILL"; codeId: string }
     | { type: "SYNC_CODES" }
     | { type: "LOGIN"; token: string; keyAttributes: KeyAttributes }
     | { type: "LOGIN_COMPLETE"; token: string; email: string; keyAttributes: KeyAttributes; masterKey: string }

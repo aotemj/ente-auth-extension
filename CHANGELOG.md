@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.5
+
+### Bug Fixes
+- **Fixed repeated 2FA attempts locking accounts** — A code is auto-filled once, then not again for 10 minutes, across reloads, redirects and tabs. After that the list opens and you choose whether to try again
+- **Fixed double submission** — No longer submits again when the site already submitted the code by itself, and no longer forces a submit while the button is disabled
+- **Fixed codes expiring mid-submit** — Auto-fill waits for the next code when the current one has 2 seconds or less left
+
 ## v0.5.0
 
 ### New Features
