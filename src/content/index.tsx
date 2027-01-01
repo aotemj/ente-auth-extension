@@ -6,13 +6,14 @@ import type Browser from "webextension-polyfill";
 import { browser, sendMessage } from "@shared/browser";
 import type { AuthState, DomainMatch, ExtensionSettings, MFAFieldDetection } from "@shared/types";
 import { fillCode, hasBeenAutoFilled, markAutoFilled } from "./autofill";
+import { getAutoFillMatch } from "@shared/domain-matcher";
 import { getBestMFAField } from "./detector";
 import { hidePopup, showPopup } from "./popup";
 import "./styles.css";
 
 let currentDetection: MFAFieldDetection | null = null;
-/** ID of the only code matching this page, i.e. the one auto-fill would use. */
-let singleMatchCodeId: string | null = null;
+/** ID of the code auto-fill may use on this page, if any. */
+let autoFillCodeId: string | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let hasShownPopup = false;
 let lastUrl = window.location.href;
@@ -92,7 +93,7 @@ const claimAutoFill = async (codeId: string): Promise<boolean> => {
  */
 const requestAutoFill = async (getOtp: () => string): Promise<boolean> => {
     const detection = currentDetection;
-    const codeId = singleMatchCodeId;
+    const codeId = autoFillCodeId;
     if (!detection || !codeId || hasBeenAutoFilled(detection.element)) return true;
 
     markAutoFilled(detection.element);
@@ -105,10 +106,10 @@ const requestAutoFill = async (getOtp: () => string): Promise<boolean> => {
  * Fill because the user picked a code. Always allowed, but starts the cooldown
  * so auto-fill doesn't follow up if the site rejects it.
  */
-const fillManually = (otp: string): void => {
+const fillManually = (otp: string, codeId?: string): void => {
     if (!currentDetection) return;
     markAutoFilled(currentDetection.element);
-    if (singleMatchCodeId) void claimAutoFill(singleMatchCodeId);
+    if (codeId) void claimAutoFill(codeId);
     fillCode(currentDetection, otp);
 };
 
@@ -145,7 +146,7 @@ const renderIconForCurrentDetection = async (): Promise<void> => {
         });
 
         const matches = response?.data?.matches || [];
-        singleMatchCodeId = matches.length === 1 ? matches[0]!.code.id : null;
+        autoFillCodeId = getAutoFillMatch(matches)?.code.id ?? null;
         const timeOffset = response?.data?.timeOffset || 0;
         const authState = response?.data?.authState;
         const autoFillSingleMatch = settings?.autoFillSingleMatch ?? true;

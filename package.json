@@ -1,9 +1,10 @@
 {
     "name": "authvault",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "private": true,
     "description": "AuthVault - Secure 2FA autofill powered by your Ente Auth vault",
     "scripts": {
+        "test": "node --test test/unit/*.test.cjs",
         "build": "npm run build:chrome && npm run build:firefox",
         "build:chrome": "cross-env NODE_ENV=production BROWSER=chrome webpack --config webpack.config.js",
         "build:firefox": "cross-env NODE_ENV=production BROWSER=firefox webpack --config webpack.config.js",

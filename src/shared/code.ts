@@ -13,7 +13,7 @@ const CodeDisplaySchema = z.object({
     pinned: z.boolean().nullish().transform(nullToUndefined),
     note: z.string().nullish().transform(nullToUndefined),
     tags: z.array(z.string()).nullish().transform(nullToUndefined),
-});
+}).passthrough(); // Keep fields we don't know, otherwise editing a code deletes them.
 
 /**
  * Convert an OTP code URI into its parsed representation.
@@ -53,11 +53,11 @@ const parsePathname = (url: URL): [type: Code["type"], path: string] => {
     // Handle browser-specific URL parsing differences.
     switch (url.host.toLowerCase()) {
         case "totp":
-            return ["totp", url.pathname.toLowerCase()];
+            return ["totp", url.pathname];
         case "hotp":
-            return ["hotp", url.pathname.toLowerCase()];
+            return ["hotp", url.pathname];
         case "steam":
-            return ["steam", url.pathname.toLowerCase()];
+            return ["steam", url.pathname];
         default:
             break;
     }
@@ -105,8 +105,10 @@ const parsePeriod = (url: URL): number =>
 const parseAlgorithm = (url: URL): Code["algorithm"] => {
     switch (url.searchParams.get("algorithm")?.toLowerCase()) {
         case "sha256":
+        case "algorithm.sha256":
             return "sha256";
         case "sha512":
+        case "algorithm.sha512":
             return "sha512";
         default:
             return "sha1";

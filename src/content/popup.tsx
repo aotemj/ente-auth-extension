@@ -7,6 +7,7 @@ import React, { useEffect, useState, useRef, useCallback, useMemo } from "react"
 import { createRoot, type Root } from "react-dom/client";
 import { generateOTPs, getRemainingSeconds, getProgress } from "@shared/otp";
 import { prettyFormatCode } from "@shared/code";
+import { getAutoFillMatch } from "@shared/domain-matcher";
 import { getResolvedTheme } from "@shared/useTheme";
 import { browser, sendMessage } from "@shared/browser";
 import type { AuthState, Code, DomainMatch } from "@shared/types";
@@ -42,7 +43,7 @@ type DropdownView = "matches" | "search" | "confirm";
 interface DropdownProps {
     matches: DomainMatch[];
     timeOffset: number;
-    onFill: (code: string, isManual?: boolean) => void;
+    onFill: (otp: string, codeId: string) => void;
     onClose: () => void;
     theme: ResolvedTheme;
     domain: string;
@@ -142,17 +143,19 @@ const Dropdown: React.FC<DropdownProps> = ({
         };
     }, [onClose]);
 
-    // Handle code selection from search
+    // Only offer to remember the site when it isn't known to belong to a match.
+    const hasTrustedMatch = matches.some((m) => m.trusted);
+
+    // Handle code selection
     const handleSelectCode = useCallback((code: Code) => {
         const otp = otps.get(code.id) || "";
-        // If user was in search view (no matches), offer to save mapping
-        if (matches.length === 0) {
+        if (!hasTrustedMatch) {
             setSelectedCode(code);
             setView("confirm");
         } else {
-            onFill(otp, true);
+            onFill(otp, code.id);
         }
-    }, [matches.length, onFill, otps]);
+    }, [hasTrustedMatch, onFill, otps]);
 
     // Handle confirming the fill (with or without saving mapping)
     const handleConfirmFill = useCallback(async (saveMapping: boolean) => {
@@ -172,16 +175,16 @@ const Dropdown: React.FC<DropdownProps> = ({
                 });
                 setSaved(true);
                 setTimeout(() => {
-                    onFill(otp, true);
+                    onFill(otp, selectedCode.id);
                 }, 500);
             } catch (e) {
                 console.error("Failed to save mapping:", e);
-                onFill(otp, true);
+                onFill(otp, selectedCode.id);
             } finally {
                 setSaving(false);
             }
         } else {
-            onFill(otp, true);
+            onFill(otp, selectedCode.id);
         }
     }, [selectedCode, otps, timeOffset, domain, onFill]);
 
@@ -575,8 +578,7 @@ const Dropdown: React.FC<DropdownProps> = ({
                             onMouseDown={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                const otp = otps.get(code.id) || "";
-                                onFill(otp, true);
+                                handleSelectCode(code);
                             }}
                             onMouseEnter={(e) => {
                                 (e.currentTarget as HTMLDivElement).style.backgroundColor = colors.backgroundHover;
@@ -608,7 +610,7 @@ const Dropdown: React.FC<DropdownProps> = ({
                     ))
                 )}
             </div>
-            {matches.length === 0 && (
+            {!hasTrustedMatch && (
                 <button
                     style={styles.searchAllButton}
                     onMouseDown={(e) => {
@@ -837,7 +839,7 @@ const AuthPromptDropdown: React.FC<AuthPromptDropdownProps> = ({
 interface AutofillIconProps {
     matches: DomainMatch[];
     timeOffset: number;
-    onFill: (code: string) => void;
+    onFill: (otp: string, codeId: string) => void;
     onAutoFill: (getOtp: () => string) => Promise<boolean>;
     inputElement: HTMLInputElement;
     autoFillSingleMatch: boolean;
@@ -859,9 +861,11 @@ const AutofillIcon: React.FC<AutofillIconProps> = ({
     const isAuthenticated = !authState || (authState.isLoggedIn && authState.isUnlocked);
     const needsLogin = !!authState && !authState.isLoggedIn;
 
+    const autoFillMatch = autoFillSingleMatch ? getAutoFillMatch(matches) : undefined;
+
     const shouldAutoOpenDropdown =
         isAuthenticated &&
-        !(autoFillSingleMatch && matches.length === 1) &&
+        !autoFillMatch &&
         (matches.length > 0 || !autoFillSingleMatch);
     const [isOpen, setIsOpen] = useState(() => shouldAutoOpenDropdown);
     const [theme, setTheme] = useState<ResolvedTheme>("dark");
@@ -872,22 +876,22 @@ const AutofillIcon: React.FC<AutofillIconProps> = ({
         getResolvedTheme().then(setTheme);
     }, []);
 
-    // Auto-fill if single match and setting enabled
+    // Auto-fill if allowed for this site and enabled
     useEffect(() => {
-        if (!isAuthenticated || !autoFillSingleMatch || matches.length !== 1) return;
+        if (!isAuthenticated || !autoFillMatch) return;
 
-        const { code } = matches[0]!;
+        const { code } = autoFillMatch;
         // Small delay to let the UI render. If the code is about to expire, wait
         // for the next one so it isn't rejected on arrival.
         const remaining = code.type === "hotp" ? Infinity : getRemainingSeconds(code, timeOffset);
-        const delay = remaining <= 2 ? remaining * 1000 + 100 : 100;
+        const delay = remaining <= 3 ? remaining * 1000 + 100 : 100;
         const timer = setTimeout(async () => {
             const allowed = await onAutoFill(() => generateOTPs(code, timeOffset)[0]);
             // Blocked by the cooldown: let the user decide whether to try again.
             if (!allowed) setIsOpen(true);
         }, delay);
         return () => clearTimeout(timer);
-    }, [matches, timeOffset, onAutoFill, autoFillSingleMatch, isAuthenticated]);
+    }, [autoFillMatch, timeOffset, onAutoFill, isAuthenticated]);
 
     const handleIconClick = (e: React.MouseEvent) => {
         e.preventDefault();
@@ -895,8 +899,8 @@ const AutofillIcon: React.FC<AutofillIconProps> = ({
         setIsOpen(!isOpen);
     };
 
-    const handleFill = (code: string) => {
-        onFill(code);
+    const handleFill = (otp: string, codeId: string) => {
+        onFill(otp, codeId);
         setIsOpen(false);
     };
 
@@ -1024,7 +1028,7 @@ const positionIcon = (
 export const showPopup = (
     matches: DomainMatch[],
     timeOffset: number,
-    onFill: (code: string) => void,
+    onFill: (otp: string, codeId: string) => void,
     onAutoFill: (getOtp: () => string) => Promise<boolean>,
     inputElement?: HTMLInputElement,
     autoFillSingleMatch = true,

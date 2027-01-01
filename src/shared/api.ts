@@ -166,7 +166,8 @@ const fetchAuthenticatorEntities = async (
         );
 
         if (timestamp) {
-            timeOffset = Date.now() - Math.floor(timestamp / 1e3);
+            // Added to Date.now() when generating codes, so it must be server minus local.
+            timeOffset = Math.floor(timestamp / 1e3) - Date.now();
         }
 
         if (diff.length === 0) break;

@@ -77,11 +77,18 @@ const similarity = (a: string, b: string): number => {
  * Extract the base domain from a hostname.
  * e.g., "accounts.google.com" -> "google.com"
  */
-const getBaseDomain = (hostname: string): string => {
+export const getBaseDomain = (hostname: string): string => {
     const parts = hostname.split(".");
-    if (parts.length <= 2) return hostname;
-    return parts.slice(-2).join(".");
+    // Country domains like "shop.co.uk" need three parts.
+    const size = /\.(co|com|net|org|gov|edu|ac)\.[a-z]{2}$/.test(hostname) ? 3 : 2;
+    return parts.slice(-size).join(".");
 };
+
+/**
+ * Domains in the built-in list where anyone can publish a page. They may suggest
+ * a code but must never receive one automatically.
+ */
+const USER_CONTENT_DOMAINS = ["github.io", "githubusercontent.com", "netlify.app", "herokucdn.com"];
 
 /**
  * Normalize issuer name for comparison.
@@ -180,12 +187,15 @@ export const matchCodesToDomain = (
         const issuer = code.issuer.toLowerCase();
         const normalizedIssuer = normalizeIssuer(code.issuer);
         let confidence = 0;
+        // Name similarity alone is never trusted: "github.evil.com" looks like GitHub.
+        let trusted = false;
 
         // 0. Check custom mappings FIRST (confidence: 0.99, just below exact match)
         if (activeCustomMapping) {
             const mappingIssuerNormalized = normalizeIssuer(activeCustomMapping.issuer);
             if (
-                normalizedIssuer === mappingIssuerNormalized ||
+                // Names without Latin letters all normalize to "", so they don't count as equal.
+                (normalizedIssuer !== "" && normalizedIssuer === mappingIssuerNormalized) ||
                 code.issuer.toLowerCase() === activeCustomMapping.issuer.toLowerCase() ||
                 // Also match if code issuer contains the mapping issuer or vice versa
                 // This handles cases like code issuer "FinPoints GitLab" matching mapping issuer "GitLab"
@@ -194,6 +204,7 @@ export const matchCodesToDomain = (
                 (normalizedIssuer.length >= 4 && mappingIssuerNormalized.includes(normalizedIssuer))
             ) {
                 confidence = 0.99;
+                trusted = true;
             } else {
                 // Custom mapping exists but this code doesn't match it — skip
                 continue;
@@ -203,6 +214,7 @@ export const matchCodesToDomain = (
         // 1. Exact match (confidence: 1.0)
         if (confidence === 0 && (issuer === hostname || issuer === baseDomain)) {
             confidence = 1.0;
+            trusted = true;
         }
         // 2. Check known mappings
         if (confidence === 0) {
@@ -226,11 +238,9 @@ export const matchCodesToDomain = (
 
             if (knownDomains) {
                 for (const knownDomain of knownDomains) {
-                    const matchesExact = hostname === knownDomain;
-                    const matchesSubdomain = hostname.endsWith(`.${knownDomain}`);
-                    const matchesBase = baseDomain === knownDomain;
-                    if (matchesExact || matchesSubdomain || matchesBase) {
+                    if (domainMatches(hostname, knownDomain)) {
                         confidence = 0.95;
+                        trusted = !USER_CONTENT_DOMAINS.includes(knownDomain);
                         break;
                     }
                 }
@@ -245,13 +255,10 @@ export const matchCodesToDomain = (
             // Check various partial match scenarios:
             // - hostname contains the issuer (e.g., "snowflakecomputing.com" contains "snowflake")
             // - issuer contains the domain name (e.g., issuer "GitHub Enterprise" contains "github")
-            // - domain name starts with issuer (e.g., "snowflakecomputing" starts with "snowflake")
-            // - issuer starts with domain name (e.g., "githubenterprise" starts with "github")
             if (
                 hostname.includes(normalizedIssuer) ||
-                normalizedIssuer.includes(domainName) ||
-                domainName.startsWith(normalizedIssuer) ||
-                normalizedIssuer.startsWith(domainName)
+                // Short names like "x" are contained in almost any issuer.
+                (domainName.length >= 4 && normalizedIssuer.includes(domainName))
             ) {
                 confidence = 0.8;
             }
@@ -269,7 +276,7 @@ export const matchCodesToDomain = (
         if (confidence > 0) {
             // Boost pinned codes slightly within their tier
             const pinnedBoost = code.codeDisplay?.pinned ? 0.001 : 0;
-            matches.push({ code, confidence: confidence + pinnedBoost });
+            matches.push({ code, confidence: confidence + pinnedBoost, trusted });
         }
     }
 
@@ -278,6 +285,13 @@ export const matchCodesToDomain = (
 
     return matches;
 };
+
+/**
+ * The match that may be filled without a user action: the only one, on a site
+ * known to belong to its issuer.
+ */
+export const getAutoFillMatch = (matches: DomainMatch[]): DomainMatch | undefined =>
+    matches.length === 1 && matches[0]!.trusted ? matches[0] : undefined;
 
 /**
  * Get the best matching code for a domain.

@@ -48,6 +48,8 @@ export interface CodeDisplay {
     note?: string;
     /** Tags for organizing codes. */
     tags?: string[];
+    /** Fields owned by other Ente clients (icons, position, usage...). Must be written back unchanged. */
+    [key: string]: unknown;
 }
 
 /**
@@ -219,6 +221,8 @@ export interface AuthenticatorEntityKey {
 export interface DomainMatch {
     code: Code;
     confidence: number;
+    /** The site is known to belong to this code's issuer. Only these may be filled without a user action. */
+    trusted: boolean;
 }
 
 /**

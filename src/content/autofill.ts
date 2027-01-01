@@ -1,7 +1,14 @@
 /**
  * Auto-fill functionality for MFA codes.
  */
+import { getBaseDomain } from "@shared/domain-matcher";
 import type { MFAFieldDetection } from "@shared/types";
+
+/** How long the site gets to submit by itself before we click its button. */
+const SUBMIT_DELAY_MS = 1000;
+
+/** Requests starting later than this after filling are unrelated, e.g. keep-alives. */
+const AUTO_SUBMIT_WINDOW_MS = 500;
 
 /**
  * Track which elements have already been auto-filled to prevent repeated
@@ -34,7 +41,22 @@ export const fillCode = (detection: MFAFieldDetection, code: string): void => {
     const form = element.closest("form");
 
     // Notice when the site submits by itself, so we don't send the code twice.
+    // Sites do this in different ways: a submit event, a page load, or a request
+    // from script, which is only visible to us once it has finished.
     let siteSubmitted = false;
+    const onLeave = () => { siteSubmitted = true; };
+    const filledAt = performance.now();
+    const requests = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+            const isScripted = entry.initiatorType === "fetch" || entry.initiatorType === "xmlhttprequest";
+            const sinceFill = entry.startTime - filledAt;
+            // We can't see what was sent. If in doubt, leave the button to the user:
+            // a missed click is cheaper than a locked account.
+            if (isScripted && sinceFill >= 0 && sinceFill < AUTO_SUBMIT_WINDOW_MS && isSameSite(entry.name)) {
+                siteSubmitted = true;
+            }
+        }
+    });
     const onSubmit = (e: Event) => {
         if (e.target === form) siteSubmitted = true;
     };
@@ -48,6 +70,8 @@ export const fillCode = (detection: MFAFieldDetection, code: string): void => {
     let wasEnabled = !!initialButton && !initialButton.disabled;
 
     document.addEventListener("submit", onSubmit, true);
+    window.addEventListener("beforeunload", onLeave);
+    requests.observe({ type: "resource" });
     if (form) {
         observer.observe(form, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
     }
@@ -66,13 +90,25 @@ export const fillCode = (detection: MFAFieldDetection, code: string): void => {
             return;
         }
         document.removeEventListener("submit", onSubmit, true);
+        window.removeEventListener("beforeunload", onLeave);
         observer.disconnect();
-        if (siteSubmitted || !element.isConnected) return;
+        requests.disconnect();
+        // An emptied field means the site already handled the code.
+        if (siteSubmitted || !element.isConnected || element.value === "") return;
         // Still disabled: the site doesn't want a submit, so don't force one.
         if (button?.disabled) return;
         clickSubmitButton(element);
     };
-    setTimeout(() => trySubmit(false), 300);
+    setTimeout(() => trySubmit(false), SUBMIT_DELAY_MS);
+};
+
+/** Whether a URL belongs to the current site, e.g. api.example.com on www.example.com. */
+const isSameSite = (url: string): boolean => {
+    try {
+        return getBaseDomain(new URL(url).hostname) === getBaseDomain(window.location.hostname);
+    } catch {
+        return false;
+    }
 };
 
 /**

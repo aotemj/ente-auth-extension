@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.5.7
+
+### Security
+- **Codes are only auto-filled on sites that belong to the issuer** — Previously a similar name was enough, so a page on github.evil.com received your GitHub code. Now the site must be in the built-in list, match the issuer's domain, or be in your custom mappings. Other sites open the list, where you can pick a code and remember the site
+
+### Bug Fixes
+- **Fixed wrong codes when the computer clock is off** — The time correction was applied in the wrong direction and doubled the error
+- **Fixed editing or pinning a code losing data** — Icons, position, usage data and the account's upper/lower case set in other Ente apps are now kept
+- **Fixed double submission on sites that send the code from script** — Also waits longer for the site to submit by itself
+- **Fixed cooldown on hand-picked codes** — The code you actually picked is the one that won't be auto-filled again
+
 ## v0.5.6
 
 ### Bug Fixes
